@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Plus, FileText, Clock, CheckCircle, AlertCircle, LogOut } from "lucide-react"
+import { Plus, FileText, Clock, CheckCircle, AlertCircle, LogOut, Loader2 } from "lucide-react"
 import { ComplaintForm } from "@/components/complaint-form"
 import { ComplaintDetails } from "@/components/complaint-details"
 import { useRouter } from "next/navigation"
@@ -45,15 +45,31 @@ export function StudentDashboard({ user, profile }: StudentDashboardProps) {
   const [selectedComplaint, setSelectedComplaint] = useState<Complaint | null>(null)
   const [showComplaintForm, setShowComplaintForm] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [debugMode, setDebugMode] = useState(false)
   const router = useRouter()
   const supabase = createClient()
 
   useEffect(() => {
+    console.log("🎯 StudentDashboard mounted with:", { user: user.id, profile: profile.full_name })
     fetchComplaints()
+    
+    // Auto-enable debug mode if no complaints after 3 seconds
+    const debugTimer = setTimeout(() => {
+      if (complaints.length === 0 && !loading) {
+        console.log("🐛 No complaints found, enabling debug mode")
+        setDebugMode(true)
+      }
+    }, 3000)
+
+    return () => clearTimeout(debugTimer)
   }, [])
 
   const fetchComplaints = async () => {
     try {
+      console.log("🔍 Fetching complaints for user:", user.id)
+      setError(null)
+      
       const { data, error } = await supabase
         .from("complaints")
         .select(
@@ -65,18 +81,28 @@ export function StudentDashboard({ user, profile }: StudentDashboardProps) {
         .eq("student_id", user.id)
         .order("created_at", { ascending: false })
 
-      if (error) throw error
+      console.log("📊 Complaints query result:", { data, error })
+
+      if (error) {
+        console.error("❌ Error fetching complaints:", error)
+        setError(error.message)
+        throw error
+      }
+      
+      console.log("✅ Fetched complaints:", data?.length || 0)
       setComplaints(data || [])
     } catch (error) {
-      console.error("Error fetching complaints:", error)
+      console.error("💥 Error in fetchComplaints:", error)
+      setError(error instanceof Error ? error.message : "Failed to fetch complaints")
     } finally {
       setLoading(false)
     }
   }
 
   const handleSignOut = async () => {
+    console.log("🚪 Signing out...")
     await supabase.auth.signOut()
-    router.push("/")
+    router.push("/auth/login")
   }
 
   const getStatusColor = (status: string) => {
@@ -124,6 +150,45 @@ export function StudentDashboard({ user, profile }: StudentDashboardProps) {
     }
   }
 
+  // Debug panel component
+  const DebugPanel = () => (
+    <Card className="mb-6 border-orange-200 bg-orange-50">
+      <CardHeader>
+        <CardTitle className="text-orange-800 flex items-center">
+          🐛 Debug Information
+          <Button 
+            variant="outline" 
+            size="sm" 
+            className="ml-auto"
+            onClick={() => setDebugMode(false)}
+          >
+            Hide Debug
+          </Button>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        <div><strong>User ID:</strong> {user.id}</div>
+        <div><strong>User Email:</strong> {user.email}</div>
+        <div><strong>Profile Name:</strong> {profile.full_name}</div>
+        <div><strong>Profile Role:</strong> {profile.role}</div>
+        <div><strong>Complaints Count:</strong> {complaints.length}</div>
+        <div><strong>Loading:</strong> {loading.toString()}</div>
+        {error && <div className="text-red-600"><strong>Error:</strong> {error}</div>}
+        <div className="mt-4">
+          <Button 
+            size="sm" 
+            variant="outline" 
+            onClick={fetchComplaints}
+            disabled={loading}
+          >
+            {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+            Retry Fetch Complaints
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  )
+
   if (showComplaintForm) {
     return (
       <ComplaintForm
@@ -155,14 +220,35 @@ export function StudentDashboard({ user, profile }: StudentDashboardProps) {
             <h1 className="text-2xl font-bold text-primary">Student Dashboard</h1>
             <p className="text-sm text-muted-foreground">Welcome back, {profile.full_name}</p>
           </div>
-          <Button onClick={handleSignOut} variant="outline" size="sm">
-            <LogOut className="w-4 h-4 mr-2" />
-            Sign Out
-          </Button>
+          <div className="flex items-center space-x-2">
+            <Button 
+              variant="ghost" 
+              size="sm" 
+              onClick={() => setDebugMode(!debugMode)}
+            >
+              🐛 Debug
+            </Button>
+            <Button onClick={handleSignOut} variant="outline" size="sm">
+              <LogOut className="w-4 h-4 mr-2" />
+              Sign Out
+            </Button>
+          </div>
         </div>
       </header>
 
       <main className="container mx-auto px-4 py-8">
+        {debugMode && <DebugPanel />}
+        
+        {error && (
+          <Card className="mb-6 border-red-200 bg-red-50">
+            <CardContent className="pt-6">
+              <div className="text-red-800">
+                <strong>Error:</strong> {error}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         <Tabs defaultValue="overview" className="space-y-6">
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="overview">Overview</TabsTrigger>
@@ -237,7 +323,10 @@ export function StudentDashboard({ user, profile }: StudentDashboardProps) {
               </CardHeader>
               <CardContent>
                 {loading ? (
-                  <div className="text-center py-8 text-muted-foreground">Loading complaints...</div>
+                  <div className="text-center py-8 text-muted-foreground flex items-center justify-center">
+                    <Loader2 className="w-6 h-6 mr-2 animate-spin" />
+                    Loading complaints...
+                  </div>
                 ) : complaints.length === 0 ? (
                   <div className="text-center py-8">
                     <FileText className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
@@ -289,7 +378,10 @@ export function StudentDashboard({ user, profile }: StudentDashboardProps) {
             </div>
 
             {loading ? (
-              <div className="text-center py-12 text-muted-foreground">Loading complaints...</div>
+              <div className="text-center py-12 text-muted-foreground flex items-center justify-center">
+                <Loader2 className="w-8 h-8 mr-2 animate-spin" />
+                Loading complaints...
+              </div>
             ) : complaints.length === 0 ? (
               <Card>
                 <CardContent className="text-center py-12">

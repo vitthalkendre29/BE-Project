@@ -370,3 +370,90 @@ This project is developed for educational and institutional use. Please ensure c
 ---
 
 **Built with ❤️ using Next.js, Supabase, and modern web technologies**
+
+
+Changes BY Vicky
+
+
+-- 1. Drop the existing broken function and trigger
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+DROP FUNCTION IF EXISTS public.handle_new_user();
+
+-- 2. Create the fixed function
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+  INSERT INTO public.profiles (id, email, full_name, student_id, role)
+  VALUES (
+    NEW.id,
+    NEW.email,
+    COALESCE(NEW.raw_user_meta_data ->> 'full_name', ''),
+    COALESCE(NEW.raw_user_meta_data ->> 'student_id', NULL),
+    COALESCE((NEW.raw_user_meta_data ->> 'role')::user_role, 'student')
+  );
+  RETURN NEW;
+EXCEPTION
+  WHEN OTHERS THEN
+    RAISE WARNING 'Failed to create profile for user %: %', NEW.email, SQLERRM;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- 3. Recreate the trigger
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- 4. Fix the RLS policy to allow signup
+DROP POLICY IF EXISTS "Users can insert their own profile" ON public.profiles;
+CREATE POLICY "Users can insert their own profile" ON public.profiles
+  FOR INSERT WITH CHECK (auth.uid() = id OR auth.uid() IS NULL);
+
+  -- Step 1: Drop all existing policies on profiles table
+DROP POLICY IF EXISTS "Users can view own profile" ON profiles;
+DROP POLICY IF EXISTS "Users can update own profile" ON profiles;
+DROP POLICY IF EXISTS "Users can insert own profile" ON profiles;
+DROP POLICY IF EXISTS "Users can delete own profile" ON profiles;
+DROP POLICY IF EXISTS "Enable read access for own profile" ON profiles;
+DROP POLICY IF EXISTS "Enable insert for own profile" ON profiles;
+DROP POLICY IF EXISTS "Enable update for own profile" ON profiles;
+DROP POLICY IF EXISTS "Enable delete for own profile" ON profiles;
+
+-- Drop any other policies that might exist (replace 'policy_name' with actual names)
+-- You can check existing policies with: SELECT * FROM pg_policies WHERE tablename = 'profiles';
+
+-- Step 2: Temporarily disable RLS to clear any cached policies
+ALTER TABLE profiles DISABLE ROW LEVEL SECURITY;
+
+-- Step 3: Re-enable RLS
+ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
+
+-- Step 4: Create simple, non-recursive policies
+CREATE POLICY "Allow users to view own profile"
+  ON profiles
+  FOR SELECT
+  USING (auth.uid() = id);
+
+CREATE POLICY "Allow users to insert own profile"
+  ON profiles
+  FOR INSERT
+  WITH CHECK (auth.uid() = id);
+
+CREATE POLICY "Allow users to update own profile"
+  ON profiles
+  FOR UPDATE
+  USING (auth.uid() = id)
+  WITH CHECK (auth.uid() = id);
+
+CREATE POLICY "Allow users to delete own profile"
+  ON profiles
+  FOR DELETE
+  USING (auth.uid() = id);
+
+-- Step 5: Grant necessary permissions
+GRANT ALL ON profiles TO authenticated;
+GRANT ALL ON profiles TO service_role;
+
+-- Step 6: Test the policies (optional - you can run this to verify)
+-- This should work without recursion errors:
+-- SELECT * FROM profiles WHERE id = auth.uid();
